@@ -10,6 +10,8 @@ export interface VehicleDetails {
   leaseDuration: number;
   leasePayment: number;
   luxuryAdjustment: number;
+  leaseInterestRate: number;
+  balloonPayment: number;
 }
 
 export interface FinancialDetails {
@@ -51,6 +53,17 @@ export interface CarLoanDetails {
   monthlyFee: number;
 }
 
+export interface SecondHandCarDetails {
+  enabled: boolean;
+  purchasePrice: number;
+  estimatedValueAfterLease: number;
+  annualMaintenance: number;
+  annualTyres: number;
+  annualFuel: number;
+  annualInsurance: number;
+  annualRegistration: number;
+}
+
 export interface GSTSettings {
   gstSavingPassedOn: boolean;
 }
@@ -62,6 +75,7 @@ export interface CalculatorInputs {
   running: RunningCosts;
   currentCar: CurrentCarDetails;
   carLoan: CarLoanDetails;
+  secondHandCar: SecondHandCarDetails;
   gst: GSTSettings;
 }
 
@@ -169,6 +183,8 @@ export const DEFAULT_INPUTS: CalculatorInputs = {
     leaseDuration: 5,
     leasePayment: 597.47,
     luxuryAdjustment: 0,
+    leaseInterestRate: 1.93,
+    balloonPayment: 0,
   },
   financial: {
     taxableIncome: 300000,
@@ -202,8 +218,17 @@ export const DEFAULT_INPUTS: CalculatorInputs = {
     interestRate: 0.06,
     monthlyFee: 25,
   },
+  secondHandCar: {
+    enabled: false,
+    purchasePrice: 35000,
+    estimatedValueAfterLease: 15000,
+    annualMaintenance: 1200,
+    annualTyres: 800,
+    annualFuel: 3000,
+    annualInsurance: 1200,
+    annualRegistration: 900,
+  },
   gst: {
     gstSavingPassedOn: true,
   },
 };
-

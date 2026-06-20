@@ -1,4 +1,4 @@
-import {
+﻿import {
   CalculatorInputs,
   CalculationResults,
   ScenarioSummary,
@@ -39,7 +39,7 @@ function pmt(rate: number, nper: number, pv: number): number {
 export function calculate(inputs: CalculatorInputs): CalculationResults {
   const { vehicleType, vehicle, financial, running, currentCar, carLoan, gst } = inputs;
   const totalFt = vehicle.leaseDuration * FORTNIGHTS_PER_YEAR;
-  const gstSaved = gst.gstSavingPassedOn ? vehicle.leasePayment / 11 : 0;
+  const gstSaved = gst.gstSavingPassedOn ? vehicle.driveawayCost / 11 : 0;
   const amountFinanced = vehicle.driveawayCost - gstSaved;
   const residualPct = ATO_RESIDUAL_PCT[vehicle.leaseDuration] || 0.2813;
   const residualValuePayable = amountFinanced * residualPct;
@@ -135,6 +135,8 @@ export function calculate(inputs: CalculatorInputs): CalculationResults {
   const currentCarAnnualRunningCost = currentCar.annualMaintenance + currentCar.annualTyres + currentCar.annualFuel + currentCar.annualInsurance;
   const offsetRunning = runningAnnual * vehicle.leaseDuration + (electricity?.actualChargingCost ?? 0) * vehicle.leaseDuration;
   const oldCarRunningCost = currentCarAnnualRunningCost * vehicle.leaseDuration;
+  const secondHandAnnualRunning = inputs.secondHandCar.annualMaintenance + inputs.secondHandCar.annualTyres + inputs.secondHandCar.annualFuel + inputs.secondHandCar.annualInsurance + inputs.secondHandCar.annualRegistration;
+  const shCarRunningCost = secondHandAnnualRunning * vehicle.leaseDuration;
   const saleCash = currentCar.enabled ? currentCar.currentMarketValue : 0;
 
   let totalLoanCost = 0;
@@ -156,15 +158,20 @@ export function calculate(inputs: CalculatorInputs): CalculationResults {
   }
 
   const scenarios: Record<string, ScenarioSummary> = {
-    novatedLease: b(vehicleType === 'EV' ? 'New EV — Novated Lease' : 'New ICE — Novated Lease', saleCash, 0, financial.stateRebateLeased, totalPostTaxImpact, 0, nlChargingDelta, -residualValuePayable, vehicle.marketValueAfterLease, -Math.abs(nlCashFlow) * interestFactor * 0.3),
-    offsetCash: b(vehicleType === 'EV' ? 'New EV — Offset Cash' : 'New ICE — Offset Cash', saleCash, -vehicle.driveawayCost, financial.stateRebateOutright, 0, -offsetRunning, 0, 0, vehicle.marketValueAfterLease, -Math.abs(offsetCashFlow + vehicle.driveawayCost) * interestFactor * 0.5),
+    novatedLease: b(vehicleType === 'EV' ? 'New EV \u2014 Novated Lease' : 'New ICE \u2014 Novated Lease', saleCash, 0, financial.stateRebateLeased, totalPostTaxImpact, 0, nlChargingDelta, -residualValuePayable, vehicle.marketValueAfterLease, -Math.abs(nlCashFlow) * interestFactor * 0.3),
+    offsetCash: b(vehicleType === 'EV' ? 'New EV \u2014 Offset Cash' : 'New ICE \u2014 Offset Cash', saleCash, -vehicle.driveawayCost, financial.stateRebateOutright, 0, -offsetRunning, 0, 0, vehicle.marketValueAfterLease, -Math.abs(offsetCashFlow + vehicle.driveawayCost) * interestFactor * 0.5),
   };
 
   if (carLoan.enabled) {
-    scenarios.carLoan = b(vehicleType === 'EV' ? 'New EV — Car Loan' : 'New ICE — Car Loan', saleCash, -carLoan.deposit, financial.stateRebateOutright, totalLoanCost, -offsetRunning, 0, 0, vehicle.marketValueAfterLease, -Math.abs(totalLoanCost + carLoan.deposit) * interestFactor * 0.35);
+    scenarios.carLoan = b(vehicleType === 'EV' ? 'New EV \u2014 Car Loan' : 'New ICE \u2014 Car Loan', saleCash, -carLoan.deposit, financial.stateRebateOutright, totalLoanCost, -offsetRunning, 0, 0, vehicle.marketValueAfterLease, -Math.abs(totalLoanCost + carLoan.deposit) * interestFactor * 0.35);
   }
   if (currentCar.enabled) {
     scenarios.keepOldCar = b('Keep Current Car', 0, 0, 0, 0, -oldCarRunningCost, 0, 0, currentCar.estimatedValueAfter5y, -oldCarRunningCost * interestFactor * 0.5);
+  }
+  if (inputs.secondHandCar.enabled) {
+    const shUpfront = -inputs.secondHandCar.purchasePrice;
+    const shInterest = (inputs.secondHandCar.purchasePrice + shCarRunningCost) * interestFactor * 0.5;
+    scenarios.secondHandCar = b('Second Hand Car (Cash / Offset)', 0, shUpfront, 0, 0, -shCarRunningCost, 0, 0, inputs.secondHandCar.estimatedValueAfterLease, -shInterest);
   }
   scenarios.reference = b('Reference (No Car)', saleCash, 0, 0, 0, 0, 0, 0, 0, 0);
 
@@ -183,4 +190,3 @@ export function formatCurrency(n: number): string {
 export function formatPercent(n: number): string {
   return (n * 100).toFixed(1) + '%';
 }
-

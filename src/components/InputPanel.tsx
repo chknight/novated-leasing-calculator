@@ -16,8 +16,9 @@ import {
   Home,
   Percent,
   Sliders,
+  ShoppingCart,
 } from 'lucide-react';
-import type { CalculatorInputs, VehicleType, VehicleDetails, FinancialDetails, RunningCosts, CurrentCarDetails, CarLoanDetails, GSTSettings } from '../types';
+import type { CalculatorInputs, VehicleType, VehicleDetails, FinancialDetails, RunningCosts, CurrentCarDetails, CarLoanDetails, SecondHandCarDetails, GSTSettings } from '../types';
 import { formatCurrency } from '../engine';
 
 /* ------------------------------------------------------------------ */
@@ -296,6 +297,42 @@ interface InputPanelProps {
 }
 
 export default function InputPanel({ inputs, onChange }: InputPanelProps) {
+  /* ----- lease payment / rate helpers ----- */
+  function pmt(principal: number, ratePerFn: number, nFn: number, fv: number = 0): number {
+    if (ratePerFn === 0) return (principal - fv) / nFn;
+    return (principal - fv / Math.pow(1 + ratePerFn, nFn)) * ratePerFn / (1 - Math.pow(1 + ratePerFn, -nFn));
+  }
+
+  function calcRateFromPayment(principal: number, payment: number, nFn: number, fv: number = 0): number {
+    if (payment <= 0 || principal <= 0 || nFn <= 0) return 0;
+    // Newton-Raphson to find fortnightly rate (with future value)
+    let r = 0.003; // initial guess (~7.8% annual)
+    for (let i = 0; i < 100; i++) {
+      const f = (principal - fv / Math.pow(1 + r, nFn)) * r / (1 - Math.pow(1 + r, -nFn)) - payment;
+      if (Math.abs(f) < 1e-10) break;
+      // numerical derivative
+      const h = Math.max(r * 1e-8, 1e-10);
+      const fh = (principal - fv / Math.pow(1 + r + h, nFn)) * (r + h) / (1 - Math.pow(1 + r + h, -nFn)) - payment;
+      const df = (fh - f) / h;
+      if (Math.abs(df) < 1e-15) break;
+      r = r - f / df;
+      if (r <= 0) { r = 0.0001; break; }
+    }
+    return r * 26; // annual rate as decimal
+  }
+
+  function getAmountFinanced(): number {
+    const gstSaved = inputs.gst.gstSavingPassedOn ? inputs.vehicle.driveawayCost / 11 : 0;
+    return inputs.vehicle.driveawayCost - gstSaved;
+  }
+
+  function getResidualValue(): number {
+    if (inputs.vehicle.balloonPayment > 0) return inputs.vehicle.balloonPayment;
+    const amt = getAmountFinanced();
+    const residualPcts: Record<number, number> = { 1: 0.6563, 2: 0.5625, 3: 0.4688, 4: 0.375, 5: 0.2813 };
+    return amt * (residualPcts[inputs.vehicle.leaseDuration] || 0.2813);
+  }
+
   /* ----- nested update helpers ----- */
   const patchVehicle = useCallback(
     (patch: Partial<VehicleDetails>) => {
@@ -328,6 +365,13 @@ export default function InputPanel({ inputs, onChange }: InputPanelProps) {
   const patchCarLoan = useCallback(
     (patch: Partial<CarLoanDetails>) => {
       onChange({ ...inputs, carLoan: { ...inputs.carLoan, ...patch } });
+    },
+    [inputs, onChange],
+  );
+
+  const patchSecondHandCar = useCallback(
+    (patch: Partial<SecondHandCarDetails>) => {
+      onChange({ ...inputs, secondHandCar: { ...inputs.secondHandCar, ...patch } });
     },
     [inputs, onChange],
   );
@@ -410,7 +454,14 @@ export default function InputPanel({ inputs, onChange }: InputPanelProps) {
             <NumberField
               label="Lease Duration (years)"
               value={inputs.vehicle.leaseDuration}
-              onChange={(v) => patchVehicle({ leaseDuration: v })}
+              onChange={(v) => {
+                const nFn = v * 26;
+                const amt = getAmountFinanced();
+                const rate = inputs.vehicle.leaseInterestRate;
+                const fv = inputs.vehicle.balloonPayment > 0 ? inputs.vehicle.balloonPayment : amt * ({ 1: 0.6563, 2: 0.5625, 3: 0.4688, 4: 0.375, 5: 0.2813 }[v] || 0.2813);
+                const payment = rate > 0 ? pmt(amt, rate / 100 / 26, nFn, fv) : (amt - fv) / nFn;
+                patchVehicle({ leaseDuration: v, leasePayment: payment });
+              }}
               suffix="yr"
               min={1}
               max={5}
@@ -439,7 +490,13 @@ export default function InputPanel({ inputs, onChange }: InputPanelProps) {
             <NumberField
               label="Lease Payment (per fortnight)"
               value={inputs.vehicle.leasePayment}
-              onChange={(v) => patchVehicle({ leasePayment: v })}
+              onChange={(v) => {
+                const nFn = inputs.vehicle.leaseDuration * 26;
+                const amt = getAmountFinanced();
+                const fv = getResidualValue();
+                const rate = calcRateFromPayment(amt, v, nFn, fv);
+                patchVehicle({ leasePayment: v, leaseInterestRate: Math.min(Math.max(rate * 100, 0), 100) });
+              }}
               currency
               placeholder="e.g. 597.47"
               decimals={2}
@@ -455,6 +512,61 @@ export default function InputPanel({ inputs, onChange }: InputPanelProps) {
               placeholder="0 if not applicable"
             />
           </FieldRow>
+
+          <FieldRow cols={1}>
+            <NumberField
+              label="Lease Interest Rate"
+              value={inputs.vehicle.leaseInterestRate}
+              onChange={(v) => {
+                const nFn = inputs.vehicle.leaseDuration * 26;
+                const amt = getAmountFinanced();
+                const fv = getResidualValue();
+                const payment = pmt(amt, v / 100 / 26, nFn, fv);
+                patchVehicle({ leaseInterestRate: v, leasePayment: payment });
+              }}
+              suffix="%"
+              step={0.1}
+              decimals={1}
+              placeholder="e.g. 7.2"
+            />
+          </FieldRow>
+
+          <FieldRow cols={1}>
+            <NumberField
+              label="Balloon / Residual Payment"
+              value={inputs.vehicle.balloonPayment}
+              onChange={(v) => {
+                const nFn = inputs.vehicle.leaseDuration * 26;
+                const amt = getAmountFinanced();
+                const rate = inputs.vehicle.leaseInterestRate;
+                const fv = v > 0 ? v : getResidualValue();
+                const payment = rate > 0 ? pmt(amt, rate / 100 / 26, nFn, fv) : (amt - fv) / nFn;
+                patchVehicle({ balloonPayment: v, leasePayment: payment });
+              }}
+              currency
+              placeholder="0 = auto (ATO rate)"
+            />
+            <p className="text-xs text-slate-400 -mt-1">Leave at 0 to auto-calculate ATO residual ({inputs.vehicle.leaseDuration}yr = {(getResidualValue()) ? Math.round(getResidualValue()) : "..."})</p>
+          </FieldRow>
+
+          {/* lease summary */}
+          <div className="rounded-lg bg-blue-50 border border-blue-200 px-3 py-2.5 mt-1">
+            <p className="text-xs font-semibold text-blue-700 mb-2">Lease Summary</p>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <span className="text-blue-500">Annual Lease Payment</span>
+                <p className="font-mono font-semibold text-blue-800">{formatCurrency(inputs.vehicle.leasePayment * 26)}</p>
+              </div>
+              <div>
+                <span className="text-blue-500">Total Lease ({inputs.vehicle.leaseDuration}yr)</span>
+                <p className="font-mono font-semibold text-blue-800">{formatCurrency(inputs.vehicle.leasePayment * 26 * inputs.vehicle.leaseDuration)}</p>
+              </div>
+              <div>
+                <span className="text-blue-500">Fortnightly (incl. LCT)</span>
+                <p className="font-mono font-semibold text-blue-800">{formatCurrency(inputs.vehicle.leasePayment + inputs.vehicle.luxuryAdjustment)}</p>
+              </div>
+            </div>
+          </div>
         </div>
       </Section>
 
@@ -757,7 +869,94 @@ export default function InputPanel({ inputs, onChange }: InputPanelProps) {
         </div>
       </Section>
 
-      {/* ========== g. GST Settings ========== */}
+      {/* ========== g. Second Hand Car Comparison ========== */}
+      <Section title="Second Hand Car Comparison" icon={<ShoppingCart size={18} />}>
+        <div className="flex flex-col gap-3">
+          <ToggleField
+            label="Compare buying a second hand car with cash"
+            enabled={inputs.secondHandCar.enabled}
+            onChange={(v) => patchSecondHandCar({ enabled: v })}
+            icon={<Sliders size={16} />}
+          />
+          <p className="text-xs text-slate-400 leading-relaxed">
+            Compare what it would cost to buy a used car outright with cash from your offset account.
+            Cash used reduces your offset balance and incurs lost interest.
+          </p>
+
+          {inputs.secondHandCar.enabled && (
+            <>
+              <FieldRow cols={2}>
+                <NumberField
+                  label="Purchase Price"
+                  value={inputs.secondHandCar.purchasePrice}
+                  onChange={(v) => patchSecondHandCar({ purchasePrice: v })}
+                  currency
+                  placeholder="e.g. 35,000"
+                />
+                <NumberField
+                  label="Estimated Value After Lease"
+                  value={inputs.secondHandCar.estimatedValueAfterLease}
+                  onChange={(v) => patchSecondHandCar({ estimatedValueAfterLease: v })}
+                  currency
+                  placeholder="e.g. 15,000"
+                />
+              </FieldRow>
+
+              <div className="border-t border-slate-100 pt-2">
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
+                  Annual Running Costs
+                </p>
+              </div>
+
+              <FieldRow cols={2}>
+                <NumberField
+                  label="Maintenance"
+                  value={inputs.secondHandCar.annualMaintenance}
+                  onChange={(v) => patchSecondHandCar({ annualMaintenance: v })}
+                  currency
+                  placeholder="e.g. 1,200"
+                />
+                <NumberField
+                  label="Tyres"
+                  value={inputs.secondHandCar.annualTyres}
+                  onChange={(v) => patchSecondHandCar({ annualTyres: v })}
+                  currency
+                  placeholder="e.g. 800"
+                />
+              </FieldRow>
+
+              <FieldRow cols={2}>
+                <NumberField
+                  label="Fuel"
+                  value={inputs.secondHandCar.annualFuel}
+                  onChange={(v) => patchSecondHandCar({ annualFuel: v })}
+                  currency
+                  placeholder="e.g. 3,000"
+                />
+                <NumberField
+                  label="Insurance"
+                  value={inputs.secondHandCar.annualInsurance}
+                  onChange={(v) => patchSecondHandCar({ annualInsurance: v })}
+                  currency
+                  placeholder="e.g. 1,200"
+                />
+              </FieldRow>
+
+              <FieldRow cols={1}>
+                <NumberField
+                  label="Registration"
+                  value={inputs.secondHandCar.annualRegistration}
+                  onChange={(v) => patchSecondHandCar({ annualRegistration: v })}
+                  currency
+                  placeholder="e.g. 900"
+                />
+              </FieldRow>
+            </>
+          )}
+        </div>
+      </Section>
+
+      {/* ========== h. GST Settings ========== */}
       <Section title="GST Settings" icon={<Settings size={18} />}>
         <div className="flex flex-col gap-3">
           <ToggleField
